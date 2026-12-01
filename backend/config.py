@@ -69,6 +69,19 @@ class Settings(BaseSettings):
         "pull_request_read",
     ]
 
+    # LLM used by the agents. Empty = the local llama.cpp server above.
+    # For Groq: AGENT_LLM_BASE_URL=https://api.groq.com/openai/v1, AGENT_LLM_API_KEY=<key>, AGENT_LLM_MODEL=<model id>
+    AGENT_LLM_BASE_URL: str = ""
+    AGENT_LLM_API_KEY: str = ""
+    AGENT_LLM_MODEL: str = ""
+
+    # Agent pull requests: the coder edits files on a new branch and opens a PR (never merges)
+    AGENT_PR_ENABLED: bool = True
+    AGENT_PR_REPO: str = "Abhi-biz-25/Trial"  # owner/name; fixed, the model cannot choose it
+    AGENT_PR_BASE: str = "main"
+    AGENT_PR_BRANCH_PREFIX: str = "agent/"
+    AGENT_PR_MAX_FILES: int = 5
+
     # Retrieval Configuration
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     SYNTHESIS_STRATEGY: str = "tree-summarization"

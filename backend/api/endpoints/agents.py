@@ -22,6 +22,9 @@ async def run(request: AgentRequest):
                 "diagnosis": result.get("diagnosis"),
                 "plan": result.get("plan"),
                 "proposed_patch": result.get("proposed_patch"),
+                "branch": result.get("branch"),
+                "pr_url": result.get("pr_url"),
+                "pr_error": result.get("pr_error"),
             }
         )
     except Exception as e:

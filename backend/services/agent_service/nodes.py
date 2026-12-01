@@ -3,8 +3,10 @@ from helpers.log import get_logger
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
+
+from services.agent_service.pr_tools import build_edit_tool, start_pr_session
 from services.agent_service.state import AgentState
-from services.agent_service.tools import READ_ONLY_TOOLS, load_github_tools
+from services.agent_service.tools import READ_ONLY_TOOLS, grep_code, list_files, load_github_tools, read_file
 
 logger = get_logger(__name__)
 
@@ -19,18 +21,29 @@ PLANNER_PROMPT = """You are the Planner agent. Given the issue and the diagnosis
 Use the tools to confirm file contents. Do NOT write code.
 Finish with a numbered change list: file, function, and the edit to make in each."""
 
-CODER_PROMPT = """You are the Coder agent. Turn the plan into proposed changes as unified diffs.
+CODER_PROMPT = """You are the Coder agent. Make the changes from the plan by calling replace_in_file.
+Rules:
+- First use grep_code or read_file to see the exact current text. Copy `old_text` exactly from the file.
+- Change only what the plan says. If the same line appears several times and all must change, set replace_all=true.
+- If an edit returns an error, read the message and fix your call.
+- If the request needs no code change (it is only a question), make no edits.
+- When finished, reply with one short paragraph starting with "DONE:" summarising what you changed."""
+
+CODER_DIFF_PROMPT = """You are the Coder agent. Turn the plan into proposed changes as unified diffs.
 You cannot write files; output only diffs inside ```diff blocks."""
 
 
 def _llm() -> ChatOpenAI:
+    """Chat model for the agents: a hosted OpenAI-compatible endpoint (e.g. Groq) or local llama.cpp."""
+    hosted = bool(settings.AGENT_LLM_BASE_URL)
     return ChatOpenAI(
-        base_url=f"{settings.LLAMA_SERVER_BASE_URL.rstrip('/')}/v1",
-        api_key="not-needed",
-        model=settings.MODEL,
+        base_url=settings.AGENT_LLM_BASE_URL or f"{settings.LLAMA_SERVER_BASE_URL.rstrip('/')}/v1",
+        api_key=settings.AGENT_LLM_API_KEY or "not-needed",
+        model=settings.AGENT_LLM_MODEL or settings.MODEL,
         temperature=0,
         max_tokens=settings.AGENT_MAX_NEW_TOKENS,
         timeout=settings.LLAMA_SERVER_TIMEOUT,
+        max_retries=4 if hosted else 2,  # hosted APIs rate-limit; retry with backoff
     )
 
 
@@ -45,9 +58,9 @@ def _shrink_history(messages: list[BaseMessage]) -> None:
             m.content = "[earlier tool output omitted]"
 
 
-async def _run_with_tools(system: str, user: str) -> str:
-    """Minimal ReAct loop: call the model, execute requested read-only tools, repeat."""
-    all_tools: list[BaseTool] = [*READ_ONLY_TOOLS, *await load_github_tools()]
+async def _run_with_tools(system: str, user: str, tools_override: list[BaseTool] | None = None) -> str:
+    """Minimal ReAct loop: call the model, execute the requested tools, repeat."""
+    all_tools: list[BaseTool] = tools_override or [*READ_ONLY_TOOLS, *await load_github_tools()]
     tools = {t.name: t for t in all_tools}
     llm = _llm().bind_tools(all_tools)
     messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(user)]
@@ -94,7 +107,27 @@ async def planner(state: AgentState) -> dict:
 
 
 async def coder(state: AgentState) -> dict:
-    """Stub: proposes diffs only; nothing is written to disk."""
+    """Edits files on a new branch and opens a PR for human review. Never merges.
+
+    Falls back to proposing diffs as text when GitHub write access is unavailable.
+    """
     user = f"Issue:\n{state['issue']}\n\nPlan:\n{state['plan']}"
-    reply = await _llm().ainvoke([SystemMessage(CODER_PROMPT), HumanMessage(user)])
-    return {"proposed_patch": str(reply.content)}
+    session = await start_pr_session(state["issue"])
+    if session is None:
+        reply = await _llm().ainvoke([SystemMessage(CODER_DIFF_PROMPT), HumanMessage(user)])
+        return {
+            "proposed_patch": str(reply.content),
+            "pr_error": "GitHub write access unavailable (token missing/invalid or AGENT_PR_ENABLED=false); diff only.",
+        }
+
+    summary = await _run_with_tools(CODER_PROMPT, user, [list_files, read_file, grep_code, build_edit_tool(session)])
+    result: dict = {"proposed_patch": summary, "branch": session.branch if session.edited_files else ""}
+    if not session.edited_files:
+        result["pr_error"] = session.error or "No edits were made, so no pull request was opened."
+        return result
+    try:
+        result["pr_url"] = await session.open_pull_request(state.get("diagnosis", ""), state.get("plan", ""), summary)
+    except Exception as e:  # noqa: BLE001 - branch exists with edits; tell the user where
+        logger.warning("open_pull_request failed: %s", e)
+        result["pr_error"] = f"Edits are on branch {session.branch} but opening the PR failed: {type(e).__name__}"
+    return result
