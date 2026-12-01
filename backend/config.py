@@ -57,6 +57,17 @@ class Settings(BaseSettings):
     GITHUB_PERSONAL_ACCESS_TOKEN: str = ""
     GITHUB_MCP_URL: str = "https://api.githubcopilot.com/mcp/"
     GITHUB_MCP_TOOLSETS: str = "repos,issues,pull_requests"
+    # Only these tools are given to the agents (tool schemas eat the small model's context)
+    GITHUB_MCP_TOOLS: list[str] = [
+        "get_file_contents",
+        "list_commits",
+        "get_commit",
+        "search_code",
+        "list_issues",
+        "issue_read",
+        "list_pull_requests",
+        "pull_request_read",
+    ]
 
     # Retrieval Configuration
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"

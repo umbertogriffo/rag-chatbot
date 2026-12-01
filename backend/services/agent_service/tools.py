@@ -110,5 +110,6 @@ async def load_github_tools() -> list[BaseTool]:
     except Exception as e:  # noqa: BLE001 - network/auth errors must not break the agents
         logger.warning("GitHub MCP unavailable, continuing without it: %s", type(e).__name__)
         return []
+    tools = [t for t in tools if t.name in settings.GITHUB_MCP_TOOLS]
     logger.info("Loaded %d GitHub MCP tools", len(tools))
     return tools

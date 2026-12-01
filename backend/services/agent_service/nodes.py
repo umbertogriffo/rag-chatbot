@@ -8,6 +8,8 @@ from services.agent_service.tools import READ_ONLY_TOOLS, load_github_tools
 
 logger = get_logger(__name__)
 
+MAX_TOOL_RESULT_CHARS = 4000  # keep tool output (esp. GitHub JSON) within the model's context window
+
 INVESTIGATOR_PROMPT = """You are the Investigator agent. Find the root cause of the issue in the codebase.
 Use the tools to explore and read code (local files, and GitHub issues/PRs/repos when available). Do NOT propose fixes.
 Finish with a diagnosis: root cause, evidence (file:line), and the suspected files/functions."""
@@ -46,7 +48,10 @@ async def _run_with_tools(system: str, user: str) -> str:
             logger.info("tool call: %s %s", call["name"], call["args"])
             tool = tools.get(call["name"])
             result = await tool.ainvoke(call["args"]) if tool else f"Unknown tool {call['name']}"
-            messages.append(ToolMessage(content=str(result), tool_call_id=call["id"]))
+            text = str(result)
+            if len(text) > MAX_TOOL_RESULT_CHARS:
+                text = text[:MAX_TOOL_RESULT_CHARS] + "\n...[truncated]"
+            messages.append(ToolMessage(content=text, tool_call_id=call["id"]))
     return "Stopped: step limit reached before a final answer."
 
 
