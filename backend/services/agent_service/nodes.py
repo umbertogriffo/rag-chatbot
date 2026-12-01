@@ -8,6 +8,7 @@ from services.agent_service.tools import READ_ONLY_TOOLS, load_github_tools
 
 logger = get_logger(__name__)
 
+MAX_HISTORY_CHARS = 24000  # ~6k tokens; older tool outputs are dropped beyond this
 MAX_TOOL_RESULT_CHARS = 4000  # keep tool output (esp. GitHub JSON) within the model's context window
 
 INVESTIGATOR_PROMPT = """You are the Investigator agent. Find the root cause of the issue in the codebase.
@@ -33,19 +34,46 @@ def _llm() -> ChatOpenAI:
     )
 
 
+def _shrink_history(messages: list[BaseMessage]) -> None:
+    """Replace the oldest tool outputs with a stub until the history fits the budget."""
+    total = sum(len(str(m.content)) for m in messages)
+    for m in messages:
+        if total <= MAX_HISTORY_CHARS:
+            return
+        if isinstance(m, ToolMessage) and len(str(m.content)) > 200:
+            total -= len(str(m.content)) - 40
+            m.content = "[earlier tool output omitted]"
+
+
 async def _run_with_tools(system: str, user: str) -> str:
     """Minimal ReAct loop: call the model, execute requested read-only tools, repeat."""
     all_tools: list[BaseTool] = [*READ_ONLY_TOOLS, *await load_github_tools()]
     tools = {t.name: t for t in all_tools}
     llm = _llm().bind_tools(all_tools)
     messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(user)]
+    seen_calls: set[str] = set()
     for _ in range(settings.AGENT_MAX_STEPS):
-        reply = await llm.ainvoke(messages)
+        _shrink_history(messages)
+        try:
+            reply = await llm.ainvoke(messages)
+        except Exception as e:  # noqa: BLE001 - e.g. context overflow: return what we have
+            logger.warning("LLM call failed in agent loop: %s", e)
+            return f"Stopped: model call failed ({type(e).__name__}). Partial progress was not summarised."
         messages.append(reply)
         if not reply.tool_calls:
             return str(reply.content)
         for call in reply.tool_calls:
             logger.info("tool call: %s %s", call["name"], call["args"])
+            key = f"{call['name']}:{sorted(call['args'].items())}"
+            if key in seen_calls:
+                messages.append(
+                    ToolMessage(
+                        content="You already made this exact call. Use a different approach or give your final answer.",
+                        tool_call_id=call["id"],
+                    )
+                )
+                continue
+            seen_calls.add(key)
             tool = tools.get(call["name"])
             result = await tool.ainvoke(call["args"]) if tool else f"Unknown tool {call['name']}"
             text = str(result)
