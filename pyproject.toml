@@ -34,6 +34,9 @@ python-multipart = "~=0.0.22"
 sqlmodel = "~=0.0.37"
 alembic = "^1.18.4,<2.0.0"
 openai = "~=2.41.0"
+langgraph = "^1.2.24"
+langchain-openai = "<1.8"
+langchain-mcp-adapters = "^0.3.2"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "~=9.0.2"

@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     MODEL_REASONING_STOP_TAG: str = "</think>"
     MAX_NEW_TOKENS: int = 512
 
+    # Agents (LangGraph) Configuration
+    AGENT_WORKSPACE: Path = ROOT_PATH  # read-only sandbox root for agent tools
+    AGENT_MAX_STEPS: int = 8
+    AGENT_MAX_NEW_TOKENS: int = 2048
+
+    # GitHub MCP (hosted server, read-only). Disabled unless a token is set.
+    GITHUB_PERSONAL_ACCESS_TOKEN: str = ""
+    GITHUB_MCP_URL: str = "https://api.githubcopilot.com/mcp/"
+    GITHUB_MCP_TOOLSETS: str = "repos,issues,pull_requests"
+
     # Retrieval Configuration
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     SYNTHESIS_STRATEGY: str = "tree-summarization"

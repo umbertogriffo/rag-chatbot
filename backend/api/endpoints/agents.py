@@ -1,0 +1,29 @@
+from fastapi import APIRouter
+from fastapi.responses import JSONResponse
+from helpers.log import get_logger
+from pydantic import BaseModel
+from services.agent_service import run_agents
+
+logger = get_logger(__name__)
+
+router = APIRouter()
+
+
+class AgentRequest(BaseModel):
+    issue: str
+
+
+@router.post("/agents/run")
+async def run(request: AgentRequest):
+    try:
+        result = await run_agents(request.issue)
+        return JSONResponse(
+            {
+                "diagnosis": result.get("diagnosis"),
+                "plan": result.get("plan"),
+                "proposed_patch": result.get("proposed_patch"),
+            }
+        )
+    except Exception as e:
+        logger.exception("Agent run failed")
+        return JSONResponse(status_code=500, content={"error": f"Agent run failed: {e}"})
