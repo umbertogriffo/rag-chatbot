@@ -48,6 +48,40 @@ class Settings(BaseSettings):
     MODEL_REASONING_STOP_TAG: str = "</think>"
     MAX_NEW_TOKENS: int = 512
 
+    # Agents (LangGraph) Configuration
+    AGENT_WORKSPACE: Path = ROOT_PATH  # read-only sandbox root for agent tools
+    AGENT_MAX_STEPS: int = 8
+    AGENT_MAX_NEW_TOKENS: int = 2048
+
+    # GitHub MCP (hosted server, read-only). Disabled unless a token is set.
+    GITHUB_PERSONAL_ACCESS_TOKEN: str = ""
+    GITHUB_MCP_URL: str = "https://api.githubcopilot.com/mcp/"
+    GITHUB_MCP_TOOLSETS: str = "repos,issues,pull_requests"
+    # Only these tools are given to the agents (tool schemas eat the small model's context)
+    GITHUB_MCP_TOOLS: list[str] = [
+        "get_file_contents",
+        "list_commits",
+        "get_commit",
+        "search_code",
+        "list_issues",
+        "issue_read",
+        "list_pull_requests",
+        "pull_request_read",
+    ]
+
+    # LLM used by the agents. Empty = the local llama.cpp server above.
+    # For Groq: AGENT_LLM_BASE_URL=https://api.groq.com/openai/v1, AGENT_LLM_API_KEY=<key>, AGENT_LLM_MODEL=<model id>
+    AGENT_LLM_BASE_URL: str = ""
+    AGENT_LLM_API_KEY: str = ""
+    AGENT_LLM_MODEL: str = ""
+
+    # Agent pull requests: the coder edits files on a new branch and opens a PR (never merges)
+    AGENT_PR_ENABLED: bool = True
+    AGENT_PR_REPO: str = "Abhi-biz-25/Trial"  # owner/name; fixed, the model cannot choose it
+    AGENT_PR_BASE: str = "main"
+    AGENT_PR_BRANCH_PREFIX: str = "agent/"
+    AGENT_PR_MAX_FILES: int = 5
+
     # Retrieval Configuration
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
     SYNTHESIS_STRATEGY: str = "tree-summarization"
