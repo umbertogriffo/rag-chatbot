@@ -1,4 +1,4 @@
-from services.agent_service import nodes
+from langraph import nodes
 
 
 def test_defaults_to_local_llama(monkeypatch):

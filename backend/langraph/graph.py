@@ -1,7 +1,7 @@
 from langgraph.graph import END, START, StateGraph
 
-from services.agent_service.nodes import coder, investigator, planner
-from services.agent_service.state import AgentState
+from langraph.nodes import coder, investigator, planner
+from langraph.state import AgentState
 
 
 def build_graph():

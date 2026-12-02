@@ -43,6 +43,18 @@ def parse_file_result(result) -> tuple[str, str]:
     return m.group(1), blocks[1]
 
 
+def raise_if_error(result, action: str) -> None:
+    """The GitHub MCP server reports failures (e.g. 403) as ordinary text, not exceptions."""
+    text = " ".join(_text_blocks(result)).strip()
+    low = text.lower()
+    if low.startswith(("failed", "error")) or "resource not accessible" in low:
+        raise (
+            PermissionError(f"{action} failed: {text[:250]}")
+            if "not accessible" in low
+            else RuntimeError(f"{action} failed: {text[:250]}")
+        )
+
+
 def _check_path(path: str) -> str:
     clean = path.strip().lstrip("/")
     parts = clean.split("/")
@@ -57,6 +69,7 @@ class PRSession:
 
     issue: str
     mcp: dict[str, BaseTool]
+    plan: str = ""  # only files named in the issue or plan may be edited
     owner: str = ""
     repo: str = ""
     base: str = ""
@@ -65,6 +78,7 @@ class PRSession:
     branch_ready: bool = False
     pr_url: str = ""
     error: str = ""
+    fatal: bool = False  # e.g. token lacks write access: stop trying
 
     def __post_init__(self) -> None:
         self.owner, _, self.repo = settings.AGENT_PR_REPO.partition("/")
@@ -77,12 +91,20 @@ class PRSession:
     async def _ensure_branch(self) -> None:
         if self.branch_ready:
             return
-        await self.mcp["create_branch"].ainvoke({**self._target(), "branch": self.branch, "from_branch": self.base})
+        result = await self.mcp["create_branch"].ainvoke(
+            {**self._target(), "branch": self.branch, "from_branch": self.base}
+        )
+        raise_if_error(result, "create_branch")
         self.branch_ready = True
         logger.info("created branch %s", self.branch)
 
     async def replace_in_file(self, path: str, old_text: str, new_text: str, replace_all: bool) -> str:
+        if self.fatal:
+            return f"STOP: writing is not possible ({self.error}). Do not retry; reply with DONE: and explain."
         path = _check_path(path)
+        context = f"{self.issue}\n{self.plan}"
+        if path not in context and path.rsplit("/", 1)[-1] not in context:
+            return f"Error: {path} is not mentioned in the request or plan. Only edit files the plan names."
         if not old_text or old_text == new_text:
             return "Error: old_text must be non-empty and different from new_text."
         if len(new_text) > MAX_EDIT_CHARS:
@@ -105,7 +127,7 @@ class PRSession:
                 "or set replace_all=true to change every occurrence."
             )
         updated = content.replace(old_text, new_text)
-        await self.mcp["create_or_update_file"].ainvoke(
+        result = await self.mcp["create_or_update_file"].ainvoke(
             {
                 **self._target(),
                 "path": path,
@@ -115,6 +137,7 @@ class PRSession:
                 "sha": sha,
             }
         )
+        raise_if_error(result, "create_or_update_file")
         if path not in self.edited_files:
             self.edited_files.append(path)
         return f"OK: replaced {count if replace_all else 1} occurrence(s) in {path} on branch {self.branch}."
@@ -137,12 +160,13 @@ class PRSession:
                 "body": body[:60_000],
             }
         )
+        raise_if_error(result, "create_pull_request")
         m = re.search(r"https://github\.com/[^\s\"']+/pull/\d+", " ".join(_text_blocks(result)))
         self.pr_url = m.group(0) if m else ""
         return self.pr_url
 
 
-async def start_pr_session(issue: str) -> PRSession | None:
+async def start_pr_session(issue: str, plan: str = "") -> PRSession | None:
     """Connect to the GitHub MCP server with write access for this run. None if unavailable."""
     token = settings.GITHUB_PERSONAL_ACCESS_TOKEN
     if not (settings.AGENT_PR_ENABLED and token):
@@ -164,7 +188,7 @@ async def start_pr_session(issue: str) -> PRSession | None:
     if _WRITE_MCP_TOOLS - tools.keys():
         logger.warning("GitHub write MCP is missing tools: %s", _WRITE_MCP_TOOLS - tools.keys())
         return None
-    return PRSession(issue=issue, mcp=tools)
+    return PRSession(issue=issue, mcp=tools, plan=plan)
 
 
 def build_edit_tool(session: PRSession) -> BaseTool:
@@ -176,6 +200,7 @@ def build_edit_tool(session: PRSession) -> BaseTool:
             return await session.replace_in_file(path, old_text, new_text, replace_all)
         except Exception as e:  # noqa: BLE001 - surface errors to the model instead of crashing the run
             session.error = f"{type(e).__name__}: {e}"[:300]
+            session.fatal = isinstance(e, PermissionError)
             logger.warning("replace_in_file failed: %s", session.error)
             return f"Error: {session.error}"
 

@@ -1,8 +1,8 @@
 """Tests for the agents' write path, using a fake GitHub MCP (no network, no real repo)."""
 
 import pytest
-from services.agent_service import pr_tools
-from services.agent_service.pr_tools import PRSession, build_edit_tool, parse_file_result
+from langraph import pr_tools
+from langraph.pr_tools import PRSession, build_edit_tool, parse_file_result
 
 
 class FakeTool:
@@ -59,7 +59,7 @@ CSS = "a {\n  --accent: blue;\n}\n.dark {\n  --accent: blue;\n}\n"
 
 def make(files=None):
     repo = FakeRepo(files or {"frontend/index.css": CSS, "x.py": "print(1)\n"})
-    return repo, PRSession(issue="make it pink please", mcp=repo.tools())
+    return repo, PRSession(issue="make it pink please", mcp=repo.tools(), plan="edit x.py frontend/index.css a.py b.py")
 
 
 async def edit(session, **kw):
@@ -143,3 +143,52 @@ async def test_open_pr_targets_base_from_branch_and_returns_url():
 
 def test_no_merge_or_delete_tool_is_ever_loaded():
     assert not ({"merge_pull_request", "delete_file", "push_files"} & pr_tools._WRITE_MCP_TOOLS)
+
+
+FORBIDDEN = [
+    {
+        "type": "text",
+        "text": "failed to create branch: POST https://api.github.com/repos/o/r/git/refs: "
+        "403 Resource not accessible by personal access token []",
+    }
+]
+
+
+@pytest.mark.asyncio
+async def test_permission_error_returned_as_text_is_detected_and_stops_the_run():
+    """Regression: the MCP server returns a 403 as plain text, not an exception."""
+    repo, s = make()
+    repo.create_branch.handler = lambda a: FORBIDDEN
+    first = await edit(s)
+    assert first.startswith("Error") and "not accessible" in first
+    assert s.fatal and not s.branch_ready
+    second = await edit(s)
+    assert second.startswith("STOP")
+    assert len(repo.create_branch.calls) == 1  # no hammering
+    assert not repo.get_file_contents.calls and not repo.create_or_update_file.calls
+
+
+@pytest.mark.asyncio
+async def test_edit_failure_text_is_not_reported_as_success():
+    repo, s = make()
+    repo.create_or_update_file.handler = lambda a: [{"type": "text", "text": "failed to update file: 409 conflict"}]
+    out = await edit(s)
+    assert out.startswith("Error") and s.edited_files == []
+
+
+@pytest.mark.asyncio
+async def test_pr_creation_failure_raises():
+    repo, s = make()
+    await edit(s)
+    repo.create_pull_request.handler = lambda a: [{"type": "text", "text": "failed to create pull request: 403"}]
+    with pytest.raises(RuntimeError):
+        await s.open_pull_request("d", "p", "s")
+
+
+@pytest.mark.asyncio
+async def test_cannot_edit_files_the_plan_does_not_name():
+    """Regression: the model once tried to edit README.md on an unrelated request."""
+    repo, s = make({"x.py": "print(1)\n", "README.md": "LICENSE\n"})
+    out = await edit(s, path="README.md", old_text="LICENSE", new_text="TEST")
+    assert out.startswith("Error") and "not mentioned" in out
+    assert not repo.create_branch.calls and not repo.create_or_update_file.calls

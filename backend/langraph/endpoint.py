@@ -2,7 +2,8 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from helpers.log import get_logger
 from pydantic import BaseModel
-from services.agent_service import run_agents
+
+from langraph import run_agents
 
 logger = get_logger(__name__)
 

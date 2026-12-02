@@ -48,14 +48,16 @@ def list_files(directory: str = ".") -> str:
 
 @tool
 def read_file(path: str) -> str:
-    """Read a text file from the workspace (relative path). Output is truncated."""
+    """Read a text file from the workspace (relative path). Each line is prefixed with its line
+    number as `N| ` (the prefix is not part of the file). Output is truncated."""
     try:
         p = _resolve(path)
         text = p.read_text(errors="replace")
     except (ValueError, OSError) as e:
         return f"Error: {e}"
     suffix = "\n...[truncated]" if len(text) > MAX_FILE_CHARS else ""
-    return text[:MAX_FILE_CHARS] + suffix
+    numbered = "\n".join(f"{i}| {line}" for i, line in enumerate(text[:MAX_FILE_CHARS].splitlines(), 1))
+    return numbered + suffix
 
 
 @tool
